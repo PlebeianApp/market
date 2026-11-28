@@ -3671,7 +3671,6 @@ export const PRODUCT_CATEGORIES = [
 	'Other',
 ] as const
 
-
 export const PRODUCTS_TAXONOMY: Record<string, string[]> = {
 	'Animals & Pet Supplies': ['Live Animals', 'Pet Supplies'],
 
