@@ -1,5 +1,6 @@
 import NDK, { type NDKSubscription } from '@nostr-dev-kit/ndk'
 import { naddrFromAddress } from '../lib/nostr/naddr'
+import { APP_SETTINGS_D_TAG, APP_SETTINGS_KIND, selectAuthoritativeAppSettingsEvent } from '../lib/appSettings'
 import type { AdminManager, EditorManager, BootstrapManager } from './types'
 
 export class NDKService {
@@ -38,31 +39,46 @@ export class NDKService {
 		await Promise.all([this.checkExistingSetupEvent(), this.loadExistingAdminList(), this.loadExistingEditorList()])
 	}
 
+	/**
+	 * ADR-0018: find the app's own settings event and take the owner from it.
+	 * Bootstrap (open first setup) is only entered when the relay was reached
+	 * and returned no settings event. Any failure leaves the server locked.
+	 */
 	private async checkExistingSetupEvent(): Promise<void> {
-		if (!this.ndk) return
+		if (!this.ndk) {
+			console.warn('No relay connection; first setup stays locked')
+			return
+		}
 
 		try {
+			const connected = this.ndk.pool?.connectedRelays?.() ?? []
+			if (connected.length === 0) {
+				console.warn('Relay not connected; first setup stays locked until restart with a reachable relay')
+				return
+			}
+
 			const setupEvents = await this.ndk.fetchEvents({
-				kinds: [31990],
+				kinds: [APP_SETTINGS_KIND],
 				authors: [this.appPubkey],
-				limit: 1,
+				'#d': [APP_SETTINGS_D_TAG],
 			})
 
-			const firstEvent = setupEvents.values().next().value
-			if (firstEvent) {
-				console.log('Found existing setup event')
-
-				try {
-					const settings = JSON.parse(firstEvent.content)
-					if (settings.ownerPk) {
-						this.adminManager.addAdmin(settings.ownerPk)
-					}
-				} catch (e) {
-					console.error('Failed to parse existing setup event', e)
-				}
+			const latest = selectAuthoritativeAppSettingsEvent(Array.from(setupEvents) as any, this.appPubkey)
+			if (!latest) {
+				this.bootstrapManager.enterBootstrapMode()
+				return
 			}
+
+			console.log('Found existing setup event')
+			let ownerPk: string | null = null
+			try {
+				ownerPk = JSON.parse(latest.content)?.ownerPk ?? null
+			} catch (e) {
+				console.error('Failed to parse existing setup event', e)
+			}
+			this.bootstrapManager.markExistingSetup(ownerPk)
 		} catch (e) {
-			console.error('Failed to check for existing setup event', e)
+			console.error('Failed to check for existing setup event; first setup stays locked', e)
 		}
 	}
 

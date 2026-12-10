@@ -3,6 +3,24 @@ import type { NDKEvent } from '@nostr-dev-kit/ndk'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { configKeys } from './queryKeyFactory'
+import { configStore } from '@/lib/stores/config'
+import { nip19 } from 'nostr-tools'
+
+/** Normalises an ownerPk (hex or npub) to hex; null if missing or invalid. */
+export const resolveOwnerPk = (value: unknown): string | null => {
+	if (typeof value !== 'string' || !value) return null
+	let pk = value
+	if (pk.startsWith('npub')) {
+		try {
+			const decoded = nip19.decode(pk)
+			if (decoded.type !== 'npub') return null
+			pk = decoded.data as string
+		} catch {
+			return null
+		}
+	}
+	return /^[0-9a-f]{64}$/.test(pk) ? pk : null
+}
 
 export interface AdminSettings {
 	admins: string[] // Array of admin pubkeys in hex format
@@ -45,8 +63,10 @@ export const fetchAdminSettings = async (appPubkey?: string): Promise<AdminSetti
 	// Extract admin pubkeys from 'p' tags
 	const adminPubkeys = latestEvent.tags.filter((tag) => tag[0] === 'p' && tag[1]).map((tag) => tag[1])
 
-	// Assume the first admin is the owner (or use a specific tag if available)
-	const owner = adminPubkeys[0] || targetPubkey
+	// ADR-0018: the owner comes from `ownerPk` in the app's own settings event,
+	// the same record the server enforces. The order of the admin list no
+	// longer decides who the owner is.
+	const owner = resolveOwnerPk(configStore.state.config.appSettings?.ownerPk) ?? ''
 
 	return {
 		admins: adminPubkeys,
@@ -129,7 +149,7 @@ export const isAdmin = (adminSettings: AdminSettings | null | undefined, pubkey:
  * Check if a specific pubkey is the owner
  */
 export const isOwner = (adminSettings: AdminSettings | null | undefined, pubkey: string): boolean => {
-	if (!adminSettings || !pubkey) return false
+	if (!adminSettings || !pubkey || !adminSettings.owner) return false
 	return adminSettings.owner === pubkey
 }
 

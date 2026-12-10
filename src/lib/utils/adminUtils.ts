@@ -44,7 +44,7 @@ export function hasEditorAccess(editorSettings: EditorSettings | null | undefine
  * Check if a user is the owner
  */
 export function isOwner(adminSettings: AdminSettings | null | undefined, userPubkey: string | undefined): boolean {
-	if (!adminSettings || !userPubkey) return false
+	if (!adminSettings || !userPubkey || !adminSettings.owner) return false
 	return adminSettings.owner === userPubkey
 }
 

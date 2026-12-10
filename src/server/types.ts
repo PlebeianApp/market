@@ -23,6 +23,9 @@ export interface AdminManager {
 	isAdmin(pubkey: string): boolean
 	getAdmins(): Set<string>
 	updateFromEvent(event: NostrEvent | NDKEvent): void
+	setOwner(pubkey: string): void
+	getOwner(): string | null
+	isOwner(pubkey: string): boolean
 }
 
 export interface EditorManager {
@@ -35,6 +38,8 @@ export interface EditorManager {
 export interface BootstrapManager {
 	isBootstrapMode(): boolean
 	exitBootstrapMode(): void
+	enterBootstrapMode(): void
+	markExistingSetup(ownerPk: string | null): void
 	handleSetupEvent(event: NostrEvent): void
 	hasSetup(): boolean
 }

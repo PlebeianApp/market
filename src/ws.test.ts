@@ -64,10 +64,11 @@ describe('WebSocket Server', () => {
 
 		const event = finalizeEvent(
 			{
-				kind: 1,
+				// ADR-0018: the server only signs listed events; kind 1 is refused.
+				kind: 30405,
 				created_at: Math.floor(Date.now() / 1000),
-				tags: [],
-				content: 'hello from admin',
+				tags: [['d', 'featured_products']],
+				content: '',
 			},
 			adminPrivateBytes,
 		)

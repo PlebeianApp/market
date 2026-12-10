@@ -3,6 +3,12 @@ import type { AdminManager } from './types'
 
 export class AdminManagerImpl implements AdminManager {
 	private adminPubkeys: Set<string> = new Set()
+	/**
+	 * ADR-0018: the one server-side record of who owns this instance.
+	 * Set from `ownerPk` in the app's own settings event (or the first setup).
+	 * Null until known; owner-only actions fail closed while it is null.
+	 */
+	private ownerPubkey: string | null = null
 
 	constructor(initialAdmins: string[] = []) {
 		this.adminPubkeys = new Set(initialAdmins)
@@ -19,6 +25,23 @@ export class AdminManagerImpl implements AdminManager {
 		return this.adminPubkeys.has(pubkey)
 	}
 
+	public setOwner(pubkey: string): void {
+		if (typeof pubkey !== 'string' || !/^[0-9a-f]{64}$/.test(pubkey)) {
+			throw new Error('Invalid owner public key format')
+		}
+		this.ownerPubkey = pubkey
+		// The owner is always an admin, whatever any admin list says.
+		this.adminPubkeys.add(pubkey)
+	}
+
+	public getOwner(): string | null {
+		return this.ownerPubkey
+	}
+
+	public isOwner(pubkey: string): boolean {
+		return this.ownerPubkey !== null && this.ownerPubkey === pubkey
+	}
+
 	public getAdmins(): Set<string> {
 		return new Set(this.adminPubkeys)
 	}
@@ -31,6 +54,9 @@ export class AdminManagerImpl implements AdminManager {
 			// Replace the current admin list with the new one
 			this.adminPubkeys.clear()
 			newAdmins.forEach((pubkey) => this.adminPubkeys.add(pubkey))
+			// An admin list can never remove the owner (ADR-0018). This also
+			// covers lists published before the fix that left the owner out.
+			if (this.ownerPubkey) this.adminPubkeys.add(this.ownerPubkey)
 
 			console.log(`Updated admin list with ${newAdmins.length} admins:`, newAdmins)
 		} catch (error) {

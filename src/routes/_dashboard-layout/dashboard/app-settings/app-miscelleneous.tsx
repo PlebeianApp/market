@@ -14,7 +14,9 @@ import { useDashboardTitle } from '@/routes/_dashboard-layout'
 import { createHandlerInfoEventData } from '@/publish/nip89'
 import { useForm, useStore } from '@tanstack/react-form'
 import { createFileRoute } from '@tanstack/react-router'
-import { finalizeEvent, generateSecretKey, nip19 } from 'nostr-tools'
+import { nip19 } from 'nostr-tools'
+import { NDKEvent } from '@nostr-dev-kit/ndk'
+import { ndkActions } from '@/lib/stores/ndk'
 import { Copy, Check } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -87,9 +89,15 @@ function AppMiscelleneousComponent() {
 				}
 
 				const handlerId = 'plebeian-market-handler'
-				let handlerEvent = createHandlerInfoEventData(config.appSettings.ownerPk, updatedSettings, config.appRelay, handlerId)
-				handlerEvent = finalizeEvent(handlerEvent, generateSecretKey())
-				await submitAppSettings(handlerEvent)
+				// ADR-0018: the server only accepts app settings signed by the owner,
+				// so sign with the owner's own signer, not a throwaway key.
+				const ndk = ndkActions.getNDK()
+				const signer = ndkActions.getSigner()
+				if (!ndk || !signer) throw new Error('Connect your signer to save settings')
+				const handlerData = createHandlerInfoEventData(config.appSettings.ownerPk, updatedSettings, config.appRelay, handlerId)
+				const handlerEvent = new NDKEvent(ndk, handlerData)
+				await handlerEvent.sign(signer)
+				await submitAppSettings(handlerEvent.rawEvent())
 
 				// Wait a bit for the event to be processed
 				await new Promise((resolve) => setTimeout(resolve, 1000))

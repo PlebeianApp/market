@@ -1,7 +1,8 @@
 import { submitAppSettings } from '@/lib/appSettings'
 import { naddrFromAddress } from '@/lib/nostr/naddr'
 import { ndkActions } from '@/lib/stores/ndk'
-import { fetchAdminSettings, fetchEditorSettings } from '@/queries/app-settings'
+import { fetchAdminSettings, fetchEditorSettings, resolveOwnerPk } from '@/queries/app-settings'
+import { configStore } from '@/lib/stores/config'
 import { configKeys } from '@/queries/queryKeyFactory'
 import NDK, { NDKEvent, type NDKSigner, type NDKTag } from '@nostr-dev-kit/ndk'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -69,6 +70,13 @@ export const publishAdminList = async (adminData: AdminListData, signer: NDKSign
 		if (!/^[0-9a-f]{64}$/i.test(pubkey)) {
 			throw new Error(`Invalid pubkey format: ${pubkey}`)
 		}
+	}
+
+	// ADR-0018: the server refuses an admin list without the owner; say so here
+	// rather than after a signer prompt.
+	const owner = resolveOwnerPk(configStore.state.config.appSettings?.ownerPk)
+	if (owner && !adminData.admins.includes(owner)) {
+		throw new Error('The owner must stay on the admin list')
 	}
 
 	// Create and sign the event normally

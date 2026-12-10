@@ -12,6 +12,7 @@ import { NDKService } from './NDKService'
 import NDK from '@nostr-dev-kit/ndk'
 import { ZAP_RELAYS } from '../lib/constants'
 import type { ZapPurchaseManager, ZapPurchaseEntry } from './ZapPurchaseManager'
+import { classifyEvent } from './EventPolicy'
 
 export class EventHandler {
 	private static instance: EventHandler
@@ -64,6 +65,9 @@ export class EventHandler {
 		this.adminManager = new AdminManagerImpl(config.adminPubkeys)
 		this.editorManager = new EditorManagerImpl()
 		this.bootstrapManager = new BootstrapManagerImpl(this.adminManager, config.adminPubkeys.length)
+		// ADR-0018: start locked. Bootstrap only opens once NDKService has reached
+		// the relay and confirmed there is no existing setup.
+		this.bootstrapManager.exitBootstrapMode()
 		this.eventSigner = new EventSigner(config.appPrivateKey)
 		this.eventValidator = new EventValidator(config.appPrivateKey, this.adminManager, this.editorManager, this.bootstrapManager)
 		this.ndkService = new NDKService(this.eventSigner.getAppPubkey(), this.adminManager, this.editorManager, this.bootstrapManager)
@@ -240,10 +244,13 @@ export class EventHandler {
 	}
 
 	private async handleSpecialEvents(event: NostrEvent): Promise<void> {
-		const isSetupEvent = event.kind === 31990 && event.content.includes('"name":')
-		const isAdminListEvent = event.kind === 30000 && event.tags.some((tag) => tag[0] === 'd' && tag[1] === 'admins')
-		const isEditorListEvent = event.kind === 30000 && event.tags.some((tag) => tag[0] === 'd' && tag[1] === 'editors')
-		const isBlacklistEvent = event.kind === 10000
+		// Same classification as the validator (ADR-0018), so an event can't be
+		// checked as one thing and applied as another.
+		const eventClass = classifyEvent(event)
+		const isSetupEvent = eventClass === 'appSettings'
+		const isAdminListEvent = eventClass === 'adminList'
+		const isEditorListEvent = eventClass === 'editorList'
+		const isBlacklistEvent = eventClass === 'blacklist'
 
 		if (isSetupEvent) {
 			this.bootstrapManager.handleSetupEvent(event)
