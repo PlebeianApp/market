@@ -1,0 +1,41 @@
+import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { cartStore } from '@/lib/stores/cart'
+import { useStore } from '@tanstack/react-store'
+import { CartContent } from './CartContent'
+import { EmptyCartScreen } from './EmptyCartScreen'
+
+const cartSheetContentClassName =
+	'flex h-dvh max-h-dvh w-[100vw] flex-col gap-0 overflow-hidden p-0 sm:w-[85vw] sm:max-w-none md:w-[55vw] xl:w-[35vw]'
+
+export default function CartSheetContent({
+	title = 'YOUR CART',
+	description = 'Review and manage your cart items',
+}: {
+	title?: string
+	description?: string
+}) {
+	const { cart } = useStore(cartStore)
+	const isCartEmpty = Object.keys(cart.products).length === 0
+
+	if (isCartEmpty) {
+		return (
+			<SheetContent side="right" className={cartSheetContentClassName}>
+				<EmptyCartScreen />
+			</SheetContent>
+		)
+	}
+
+	return (
+		<SheetContent side="right" className={cartSheetContentClassName}>
+			<SheetHeader className="shrink-0 pr-12">
+				<SheetTitle>{title}</SheetTitle>
+				<SheetDescription className="hidden">{description}</SheetDescription>
+			</SheetHeader>
+			<CartContent />
+		</SheetContent>
+	)
+}
+
+// Export the content components as well for reuse
+export { CartContent } from './CartContent'
+export { EmptyCartScreen } from './EmptyCartScreen'

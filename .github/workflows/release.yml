@@ -1,0 +1,308 @@
+name: Deploy to Production
+
+on:
+  push:
+    tags:
+      - '*-release'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to deploy (optional, uses latest -release tag if empty)'
+        required: false
+
+env:
+  BUN_VERSION: 'latest'
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    outputs:
+      release_name: ${{ steps.release.outputs.name }}
+      version: ${{ steps.version.outputs.tag }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: version
+        run: |
+          git fetch --tags --force
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+            if [[ -z "$TAG" ]]; then
+              TAG="$(git tag --list '*-release' --sort=-version:refname | head -n 1)"
+            fi
+
+            if [[ -z "$TAG" ]]; then
+              echo "::error::No release tag found"
+              exit 1
+            fi
+
+            git checkout "refs/tags/$TAG"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "Deploying version: $TAG"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build application
+        run: |
+          bun run generate-routes
+          bun run build:production
+
+      - name: Generate release name
+        id: release
+        run: echo "name=market-production-$(date +%Y%m%d-%H%M%S)" >> $GITHUB_OUTPUT
+
+      - name: Create deployment package
+        run: |
+          mkdir -p deploy-package
+          cp -r dist deploy-package/
+          cp -r src deploy-package/
+          cp -r contextvm deploy-package/
+          cp package.json bun.lock tsconfig.json deploy-package/
+          cp -r patches deploy-package/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-package
+          path: deploy-package/
+          retention-days: 1
+
+  deploy-production:
+    name: Deploy to Production
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.build.outputs.version }}
+
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: deploy-package
+          path: deploy-package/
+
+      - name: Create ecosystem config
+        run: |
+          cat > deploy-package/ecosystem.config.cjs << 'EOF'
+          module.exports = {
+            apps: [
+              {
+                name: 'market-production',
+                script: 'src/index.tsx',
+                interpreter: process.env.HOME + '/.bun/bin/bun',
+                cwd: '/opt/market-production',
+                instances: 1,
+                exec_mode: 'fork',
+                env_file: '.env',
+                error_file: process.env.HOME + '/logs/market-production-error.log',
+                out_file: process.env.HOME + '/logs/market-production-out.log',
+                log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+                merge_logs: true,
+                autorestart: true,
+                max_restarts: 10,
+                min_uptime: '10s',
+                restart_delay: 5000,
+                max_memory_restart: '1G',
+                kill_timeout: 5000,
+                wait_ready: true,
+                listen_timeout: 10000,
+              },
+              {
+                name: 'market-contextvm-production',
+                script: 'contextvm/server.ts',
+                interpreter: process.env.HOME + '/.bun/bin/bun',
+                cwd: '/opt/market-production',
+                instances: 1,
+                exec_mode: 'fork',
+                env_file: '.env',
+                error_file: process.env.HOME + '/logs/market-contextvm-production-error.log',
+                out_file: process.env.HOME + '/logs/market-contextvm-production-out.log',
+                log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+                merge_logs: true,
+                autorestart: true,
+                max_restarts: 10,
+                min_uptime: '10s',
+                restart_delay: 5000,
+                max_memory_restart: '1G',
+                kill_timeout: 5000,
+                wait_ready: true,
+                listen_timeout: 10000,
+              },
+            ],
+          };
+          EOF
+
+      - name: Create environment file
+        run: |
+          cat > deploy-package/.env << EOF
+          APP_STAGE=production
+          NODE_ENV=production
+          PORT=3001
+          APP_RELAY_URL=${{ secrets.PROD_RELAY_URL }}
+          APP_PRIVATE_KEY=${{ secrets.PROD_APP_PRIVATE_KEY }}
+          CVM_SERVER_KEY=${{ secrets.PROD_CVM_SERVER_KEY }}
+          NIP46_RELAY_URL=wss://relay.nsec.app
+          LOG_LEVEL=info
+          EOF
+
+      - name: Prepare server directories
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          password: ${{ secrets.PROD_PASSWORD }}
+          script: |
+            sudo mkdir -p /opt/releases
+            sudo chown $USER:$USER /opt/releases
+            mkdir -p ~/logs
+            chmod 755 ~
+            rm -rf /tmp/deploy-package
+
+      - name: Upload files to tmp
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          password: ${{ secrets.PROD_PASSWORD }}
+          source: 'deploy-package/*'
+          target: '/tmp/deploy-package'
+          strip_components: 1
+
+      - name: Upload Caddyfile
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          password: ${{ secrets.PROD_PASSWORD }}
+          source: 'deploy-simple/caddyfiles/Caddyfile.production'
+          target: '/tmp'
+          strip_components: 2
+
+      - name: Move files to release directory
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          password: ${{ secrets.PROD_PASSWORD }}
+          script: |
+            sudo mv /tmp/deploy-package /opt/releases/${{ needs.build.outputs.release_name }}
+            sudo chown -R $USER:$USER /opt/releases/${{ needs.build.outputs.release_name }}
+
+      - name: Activate release
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          password: ${{ secrets.PROD_PASSWORD }}
+          script: |
+            set -euo pipefail
+            RELEASE_DIR="/opt/releases/${{ needs.build.outputs.release_name }}"
+            APP_DIR="/opt/market-production"
+            PREVIOUS_RELEASE="$(readlink -f "$APP_DIR" || true)"
+            CADDY_BACKUP="$(mktemp)"
+            sudo cp /etc/caddy/Caddyfile "$CADDY_BACKUP" 2>/dev/null || true
+
+            rollback() {
+              echo "Deployment failed, restoring previous release"
+              if [[ -f "$CADDY_BACKUP" ]]; then
+                sudo cp "$CADDY_BACKUP" /etc/caddy/Caddyfile || true
+                sudo caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || true
+              fi
+              if [[ -n "$PREVIOUS_RELEASE" && -d "$PREVIOUS_RELEASE" ]]; then
+                sudo ln -sfn "$PREVIOUS_RELEASE" "$APP_DIR"
+                sudo chown -h $USER:$USER "$APP_DIR"
+                cd "$APP_DIR"
+                pm2 startOrReload ecosystem.config.cjs || true
+                pm2 save --force || true
+              fi
+            }
+
+            trap rollback ERR
+
+            # Install dependencies
+            cd "$RELEASE_DIR"
+            export PATH="$HOME/.bun/bin:$PATH"
+            bun install --production
+
+            # Stop current version (PM2 only - don't touch systemd services!)
+            pm2 stop market-production market-contextvm-production 2>/dev/null || true
+
+            # Stop old systemd service if still running (migration)
+            sudo systemctl stop market.service 2>/dev/null || true
+            sudo systemctl disable market.service 2>/dev/null || true
+
+            # Swap symlink (blue-green)
+            sudo ln -sfn "$RELEASE_DIR" "$APP_DIR"
+            sudo chown -h $USER:$USER "$APP_DIR"
+
+            # Start new version with PM2
+            cd "$APP_DIR"
+            pm2 startOrReload ecosystem.config.cjs
+            pm2 save --force
+
+            # Update Caddy (preserves relay and legacy services)
+            sudo cp /tmp/Caddyfile.production /etc/caddy/Caddyfile
+            sudo mkdir -p /var/log/caddy
+            sudo caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || \
+              sudo caddy start --config /etc/caddy/Caddyfile --adapter caddyfile
+
+            # Cleanup old releases (keep last 5 for production)
+            cd /opt/releases
+            ls -t | grep '^market-production' | tail -n +6 | xargs -r rm -rf
+
+            rm -f "$CADDY_BACKUP"
+            trap - ERR
+
+            echo "✅ Production deployment of ${{ needs.build.outputs.version }} complete"
+
+      - name: Health check
+        run: |
+          sleep 15
+          curl -sf https://plebeian.market/api/config
+          echo "✅ Production deployment complete"
+
+      - name: Verify relay is still running
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          password: ${{ secrets.PROD_PASSWORD }}
+          script: |
+            # Verify relay service is untouched
+            if curl -sf http://localhost:3334 > /dev/null 2>&1; then
+              echo "✅ Relay service (port 3334) is running"
+            else
+              echo "⚠️ Relay service check - may need manual verification"
+            fi
+
+            # Verify legacy service is untouched
+            if curl -sf http://localhost:4173 > /dev/null 2>&1; then
+              echo "✅ Legacy service (port 4173) is running"
+            else
+              echo "⚠️ Legacy service check - may need manual verification"
+            fi

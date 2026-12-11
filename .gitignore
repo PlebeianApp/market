@@ -1,0 +1,59 @@
+# dependencies (bun install)
+node_modules
+
+# playwright
+playwright-report
+test-results
+
+# output
+out
+dist
+*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+_.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+
+# dotenv environment variable files
+.env*
+!.env*.example
+
+# caches
+.eslintcache
+.cache
+*.tsbuildinfo
+
+# SQLite database for currency server cache
+contextvm/data/
+
+# IntelliJ based IDEs
+.idea
+
+# Cursor IDE configuration
+.cursor/
+
+# Finder (MacOS) folder config
+.DS_Store
+
+playwright-report
+test-results
+
+# Claude Code local settings (user-specific)
+.claude/settings.local.json
+__pycache__/
+
+.opencode/
+contextvm/
+
+# Encrypted test wallet material
+scripts/encrypted_test_wallet.json
+e2e/baseline-results/
+
+# pytest
+.pytest_cache/
+nak-linux-amd64

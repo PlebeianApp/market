@@ -1,0 +1,38 @@
+# Plebeian Market - Production
+#
+# Services:
+#   plebeian.market        → Market app (port 3001)
+#   relay.plebeian.market  → Nostr relay (port 3334)
+#   legacy.plebeian.market → Legacy app (port 4173)
+
+plebeian.market {
+	root * /opt/market-production/dist
+	encode gzip
+
+	# API routes → Bun
+	handle /api/* {
+		reverse_proxy localhost:3001
+	}
+
+	# WebSocket → Bun
+	@ws header Connection *Upgrade*
+	handle @ws {
+		reverse_proxy localhost:3001
+	}
+
+	# Static files with SPA fallback (must be last)
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Nostr relay
+relay.plebeian.market {
+	reverse_proxy localhost:3334
+}
+
+# Legacy version (managed separately)
+legacy.plebeian.market {
+	reverse_proxy localhost:4173
+}
